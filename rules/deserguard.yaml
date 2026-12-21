@@ -1,0 +1,170 @@
+rules:
+  # ---------------------------------------------------------------------------
+  # S1/S2: unsafe pickle-family deserialization of UNTRUSTED input (taint).
+  # The restricted-Unpickler guard (G9) is handled by sink shape: a custom
+  # Unpickler subclass uses `MyUnpickler(f).load()`, which is NOT pickle.loads /
+  # pickle.load and therefore never matches this sink. Structural guards
+  # (G1/G2 content-type gate, G6 transport isolation) are applied by the
+  # deserguard post-pass (tools/postpass.py), not here.
+  # ---------------------------------------------------------------------------
+  - id: deserguard-pickle-untrusted-deser
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Untrusted input reaches a pickle-family load (pickle/cloudpickle/dill/joblib).
+      Arbitrary code runs during deserialization. No restricted Unpickler (G9) on the
+      path. [S1/S2, CWE-502]
+    metadata:
+      sink-class: S1
+      cwe: "CWE-502: Deserialization of Untrusted Data"
+      references: ["docs/SINKS.md#S1", "docs/GUARD_CATALOG.md#G9"]
+    # Sources are ACTUAL untrusted-input forms, not any attribute. A bare `.data` /
+    # `.stream` attribute access is NOT a source (it matched `payload.data` on internal,
+    # parameter-typed objects and produced false positives). Each source below is a
+    # framework request object's method/attribute or a clearly request-bound access.
+    pattern-sources:
+      # Starlette / FastAPI (async Request): method names specific to request objects.
+      - pattern: await $R.body()
+      - pattern: await $R.json()
+      - pattern: await $R.form()
+      - pattern: await $R.stream()
+      - pattern: $R.stream()
+      # Flask / Django / DRF: receiver pinned to the `request` object (not any `.data`).
+      - pattern: request.data
+      - pattern: request.body
+      - pattern: request.get_data(...)
+      - pattern: request.get_json(...)
+      - pattern: request.json
+      - pattern: request.form
+      - pattern: request.POST
+      - pattern: request.files[...]
+      - pattern: $S.request.data
+      - pattern: $S.request.body
+      - pattern: flask.request.data
+      - pattern: flask.request.get_data(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: pickle.loads(...)
+              - pattern: pickle.load(...)
+              - pattern: pickle.Unpickler(...).load()
+              - pattern: cloudpickle.loads(...)
+              - pattern: cloudpickle.load(...)
+              - pattern: dill.loads(...)
+              - pattern: dill.load(...)
+              - pattern: joblib.load(...)
+
+  # ---------------------------------------------------------------------------
+  # S8: pickle-backed persistent store (shelve). Safe form is a non-executing
+  # format (G10, JSON), which is a different call and does not match.
+  # ---------------------------------------------------------------------------
+  - id: deserguard-shelve-pickle-store
+    languages: [python]
+    severity: ERROR
+    message: >-
+      shelve-backed store deserializes with pickle on read; a tampered store file runs
+      code. Persist state in a non-executing format (G10, JSON). [S8, CWE-502]
+    metadata:
+      sink-class: S8
+      cwe: "CWE-502"
+      references: ["docs/GUARD_CATALOG.md#G10"]
+    patterns:
+      - pattern: shelve.open(...)
+
+  # ---------------------------------------------------------------------------
+  # S6: torch.load. Safe form (G7) is weights_only=True.
+  # ---------------------------------------------------------------------------
+  - id: deserguard-unsafe-torch-load
+    languages: [python]
+    severity: ERROR
+    message: >-
+      torch.load without weights_only=True unpickles arbitrary objects. Pass
+      weights_only=True (G7). [S6, CWE-502]
+    metadata:
+      sink-class: S6
+      references: ["docs/GUARD_CATALOG.md#G7"]
+    patterns:
+      - pattern: torch.load(...)
+      - pattern-not: torch.load(..., weights_only=True)
+
+  # ---------------------------------------------------------------------------
+  # S5: yaml.load with an unsafe/implicit loader. Safe form (G8) is
+  # yaml.safe_load / Loader=SafeLoader (different call / excluded).
+  # ---------------------------------------------------------------------------
+  - id: deserguard-unsafe-yaml-load
+    languages: [python]
+    severity: ERROR
+    message: >-
+      yaml.load with an unsafe loader instantiates arbitrary objects via
+      !!python/object. Use yaml.safe_load (G8). [S5, CWE-502]
+    metadata:
+      sink-class: S5
+      references: ["docs/GUARD_CATALOG.md#G8"]
+    patterns:
+      - pattern-either:
+          - pattern: yaml.load(...)
+          - pattern: yaml.unsafe_load(...)
+      - pattern-not: yaml.load(..., Loader=yaml.SafeLoader)
+      - pattern-not: yaml.load(..., Loader=$M.SafeLoader)
+      - pattern-not: yaml.load(..., Loader=SafeLoader)
+
+  # ---------------------------------------------------------------------------
+  # S8 (others): pickle-equivalent loaders. No corpus fixtures; included for use.
+  # ---------------------------------------------------------------------------
+  - id: deserguard-other-pickle-loaders
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Pickle-equivalent loader on possibly-untrusted data. [S8, CWE-502]
+    metadata:
+      sink-class: S8
+    patterns:
+      - pattern-either:
+          - pattern: numpy.load(..., allow_pickle=True, ...)
+          - pattern: np.load(..., allow_pickle=True, ...)
+          - pattern: pandas.read_pickle(...)
+          - pattern: pd.read_pickle(...)
+          - pattern: marshal.loads(...)
+          - pattern: marshal.load(...)
+          - pattern: jsonpickle.decode(...)
+
+  # ---------------------------------------------------------------------------
+  # S9: dynamic import of a NON-literal module name. The allowlist (G4, dotted
+  # boundary) + subclass check (G3) guard is applied by the post-pass, because
+  # it is typically cross-function (a helper) and keys on control flow that OSS
+  # Semgrep taint does not trace interprocedurally.
+  # ---------------------------------------------------------------------------
+  - id: deserguard-dynamic-import
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Dynamic import of a non-literal module name (unsafe reflection). Importing runs
+      the module's top-level code. Guard with a dotted-boundary allowlist (G4) and an
+      issubclass check before instantiation (G3). [S9, CWE-470]
+    metadata:
+      sink-class: S9
+      cwe: "CWE-470: Unsafe Reflection"
+      references: ["docs/GUARD_CATALOG.md#G3", "docs/GUARD_CATALOG.md#G4"]
+    patterns:
+      - pattern-either:
+          - pattern: importlib.import_module($MOD)
+          - pattern: __import__($MOD)
+      - pattern-not: importlib.import_module("...")
+      - pattern-not: __import__("...")
+
+  # ---------------------------------------------------------------------------
+  # S12: eval/exec on non-literal data. No corpus fixtures; included for use.
+  # ---------------------------------------------------------------------------
+  - id: deserguard-eval-exec-on-data
+    languages: [python]
+    severity: ERROR
+    message: "eval/exec on non-literal data is code injection. [S12, CWE-95]"
+    metadata:
+      sink-class: S12
+    patterns:
+      - pattern-either:
+          - pattern: eval($X)
+          - pattern: exec($X)
+      - pattern-not: eval("...")
+      - pattern-not: exec("...")

@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install deserguard + Semgrep
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+
+      - name: Corpus contract (recall 1.0 + zero FP on hardened/ + heuristic LOW)
+        run: python tools/evaluate.py
+
+      - name: Smoke scan (vulnerable/ must flag, exit 1)
+        run: |
+          if deserguard scan corpus/vulnerable >/dev/null; then
+            echo "::error::expected HIGH findings on corpus/vulnerable"; exit 1
+          fi
+
+      - name: Smoke scan (hardened/ must be silent, exit 0)
+        run: deserguard scan corpus/hardened
+
+      - name: Smoke scan (SARIF output is valid JSON)
+        run: |
+          deserguard scan corpus/vulnerable --format sarif > /tmp/deserguard.sarif || true
+          python -c "import json,sys; d=json.load(open('/tmp/deserguard.sarif')); assert d['version']=='2.1.0'; assert d['runs'][0]['results']; print('SARIF ok:', len(d['runs'][0]['results']), 'results')"

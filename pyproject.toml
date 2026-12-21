@@ -1,0 +1,55 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "deserguard"
+version = "0.1.0"
+description = "Precision SAST for Python AI/ML: taint-gated detection of UNGUARDED unsafe-deserialization sinks, built on Semgrep."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { file = "LICENSE" }
+authors = [{ name = "Matthias Strålman" }]
+keywords = [
+    "security", "sast", "semgrep", "deserialization", "pickle", "cwe-502",
+    "taint-analysis", "ml-security", "supply-chain", "code-scanning",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Security",
+    "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = [
+    "semgrep>=1.100",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "build>=1", "twine>=5"]
+
+[project.scripts]
+deserguard = "deserguard.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/matthiasstralman/deserguard"
+Source = "https://github.com/matthiasstralman/deserguard"
+Issues = "https://github.com/matthiasstralman/deserguard/issues"
+Validation = "https://github.com/matthiasstralman/deserguard/blob/main/docs/VALIDATION.md"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/deserguard"]
+
+# The curated Semgrep rules ship as package data so an installed `deserguard` finds them
+# at deserguard/rules/deserguard.yaml (see src/deserguard/runner.py).
+[tool.hatch.build.targets.wheel.force-include]
+"rules/deserguard.yaml" = "deserguard/rules/deserguard.yaml"
+
+[tool.hatch.build.targets.sdist]
+include = ["src/", "rules/", "docs/", "corpus/", "tools/", "README.md", "LICENSE", "CONTRIBUTING.md"]
